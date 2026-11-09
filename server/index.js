@@ -23,6 +23,7 @@ if (existsSync(envPath)) {
 }
 
 const port = Number(process.env.PORT ?? 3001);
+const host = process.env.HOST ?? '127.0.0.1';
 
 const store = createStore();
 const client = createMistralClient({
@@ -46,6 +47,6 @@ if (existsSync(dist)) {
   });
 }
 
-app.listen(port, () => {
-  console.log(`French Teacher server listening on http://localhost:${port}`);
+app.listen(port, host, () => {
+  console.log(`French Teacher server listening on http://${host}:${port}`);
 });
