@@ -1,7 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { Link } from '@tanstack/react-router';
 import { api } from '../api.js';
 
-export default function WordBank({ go }) {
+export default function Bank() {
   const [words, setWords] = useState([]);
   const [target, setTarget] = useState(20);
   const [input, setInput] = useState('');
@@ -64,7 +65,7 @@ export default function WordBank({ go }) {
           className="grow"
         />
         <button onClick={addWord} disabled={busy || !input.trim()}>{busy ? 'Adding…' : 'Add word'}</button>
-        <button onClick={() => go('flashcards')}>Practice flashcards →</button>
+        <Link to="/flashcards" className="nav-btn-link">Practice flashcards →</Link>
       </div>
       {error && <p className="error">{error}</p>}
       <p className="muted small">

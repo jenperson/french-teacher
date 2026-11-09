@@ -8,7 +8,7 @@ export async function api(path, { method = 'GET', body } = {}) {
     let message = `${res.status} ${res.statusText}`;
     try {
       const data = await res.json();
-      if (data.error) message = data.error;
+      if (data.detail) message = typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail);
     } catch {
       // keep default message
     }

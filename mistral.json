@@ -1,0 +1,20 @@
+{
+  "name": "french-teacher",
+  "modules": {
+    "web": {
+      "path": "apps/web",
+      "capability": "tanstack-start"
+    },
+    "api": {
+      "path": "apps/api",
+      "capability": "fastapi"
+    },
+    "worker": {
+      "path": "apps/worker",
+      "capability": "workflows"
+    },
+    "db": {
+      "capability": "postgres"
+    }
+  }
+}

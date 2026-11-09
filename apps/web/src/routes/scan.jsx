@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { api, fileToDataUrl } from '../api.js';
+import { setReading } from '../store.js';
 
-export default function Scan({ openReading }) {
+export default function Scan() {
+  const navigate = useNavigate();
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const [text, setText] = useState('');
@@ -48,7 +51,9 @@ export default function Scan({ openReading }) {
         <div className="panel">
           <h2>Extracted text</h2>
           <p className="extracted">{text}</p>
-          <button onClick={() => openReading({ id: null, name: 'Scanned text', text })}>Open in reading mode →</button>
+          <button onClick={() => { setReading({ id: null, name: 'Scanned text', text }); navigate({ to: '/reading' }); }}>
+            Open in reading mode →
+          </button>
         </div>
       )}
     </div>

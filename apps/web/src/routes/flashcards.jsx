@@ -3,7 +3,6 @@ import { api } from '../api.js';
 
 export default function Flashcards() {
   const [words, setWords] = useState([]);
-  const [target, setTarget] = useState(20);
   const [mode, setMode] = useState('random');
   const [count, setCount] = useState(20);
   const [category, setCategory] = useState('');
@@ -13,13 +12,10 @@ export default function Flashcards() {
 
   const [index, setIndex] = useState(0);
   const [revealed, setRevealed] = useState(false);
-  const [results, setResults] = useState([]); // {direction, correct}
+  const [results, setResults] = useState([]);
 
   useEffect(() => {
-    api('/api/words').then((r) => {
-      setWords(r.words);
-      setTarget(r.completionTarget);
-    }).catch((e) => setError(e.message));
+    api('/api/words').then((r) => setWords(r.words)).catch((e) => setError(e.message));
   }, []);
 
   const categories = useMemo(() => [...new Set(words.map((w) => w.category))].sort(), [words]);
@@ -55,7 +51,7 @@ export default function Flashcards() {
     setResults((prev) => [...prev, { direction, correct }]);
     api(`/api/words/${card.id}/progress`, { method: 'POST', body: { direction, correct } }).catch((e) => setError(e.message));
     if (index + 1 >= cards.length) {
-      setIndex(cards.length); // summary
+      setIndex(cards.length);
     } else {
       setIndex(index + 1);
       setRevealed(false);
@@ -85,10 +81,7 @@ export default function Flashcards() {
           <div className="row">
             <label>
               Number of words (5–50, default 20){' '}
-              <input
-                type="number" min={5} max={50} value={count}
-                onChange={(e) => setCount(Number(e.target.value))}
-              />
+              <input type="number" min={5} max={50} value={count} onChange={(e) => setCount(Number(e.target.value))} />
             </label>
           </div>
           {mode === 'category' && (

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, blobToBase64 } from '../api.js';
+import { useReading, setReading } from '../store.js';
 
 const PACES = [
   { value: 'very-slow', label: 'Very slow' },
@@ -14,13 +15,14 @@ function splitTokens(text) {
   return text.split(/(\s+)/).filter((p) => p.length > 0);
 }
 
-export default function Reading({ reading, setReading }) {
+export default function Reading() {
+  const reading = useReading();
   const [text, setText] = useState(reading.text ?? '');
   const [editing, setEditing] = useState(false);
   const [pace, setPace] = useState('slow');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
-  const [status, setStatus] = useState(null); // per-word pronunciation results
+  const [status, setStatus] = useState(null);
   const [recording, setRecording] = useState(false);
   const [saveName, setSaveName] = useState(reading.name ?? '');
   const [readings, setReadings] = useState([]);
@@ -69,7 +71,7 @@ export default function Reading({ reading, setReading }) {
     }
   }
 
-  function onWordPointerDown(e, word) {
+  function onWordPointerDown(word) {
     longPressed.current = false;
     pressTimer.current = setTimeout(async () => {
       longPressed.current = true;
@@ -222,7 +224,7 @@ export default function Reading({ reading, setReading }) {
                 key={i}
                 className={`word ${cls}`}
                 title="Click: hear it · Press & hold: add to word bank / hear correct pronunciation"
-                onPointerDown={(e) => onWordPointerDown(e, tok)}
+                onPointerDown={() => onWordPointerDown(tok)}
                 onPointerUp={onWordPointerUp}
                 onPointerLeave={onWordPointerUp}
                 onClick={() => onWordClick(tok)}

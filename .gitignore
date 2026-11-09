@@ -1,5 +1,8 @@
+.env
+__pycache__/
+*.pyc
+.venv/
 node_modules/
 dist/
-data/
-.env
+.mistral/
 *.log

@@ -1,7 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { api } from '../api.js';
+import { setReading } from '../store.js';
 
-export default function Stories({ openReading }) {
+export default function Stories() {
+  const navigate = useNavigate();
   const [words, setWords] = useState([]);
   const [stories, setStories] = useState([]);
   const [selectedWords, setSelectedWords] = useState(new Set());
@@ -60,16 +63,17 @@ export default function Stories({ openReading }) {
   async function openStory(story) {
     if (!story.readingId) return;
     const r = await api(`/api/readings/${story.readingId}`);
-    openReading({ id: r.reading.id, name: r.reading.name, text: r.reading.text });
+    setReading({ id: r.reading.id, name: r.reading.name, text: r.reading.text });
+    navigate({ to: '/reading' });
   }
 
   return (
     <div>
       <h1>Story generation</h1>
       <p className="muted">
-        Pick words or categories from your word bank — or nothing at all. An agent writes a French story where at
-        least 50% of the words come from your bank (verified with a tool call), runs in the background, and is
-        saved automatically to reading mode.
+        Pick words or categories from your word bank — or nothing at all. A Mistral Agent writes a French story where at
+        least 50% of the words come from your bank (verified with a tool call), running as a background workflow, and the
+        result is saved automatically to reading mode.
       </p>
       {error && <p className="error">{error}</p>}
       <div className="panel">

@@ -36,9 +36,17 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.35);
   border-radius: 8px;
   padding: 6px 12px;
-  cursor: pointer;
+  text-decoration: none;
 }
 .nav-btn.active { background: #fff; color: var(--blue); font-weight: 600; }
+.nav-btn-link {
+  background: var(--blue);
+  color: #fff;
+  border-radius: 8px;
+  padding: 8px 14px;
+  text-decoration: none;
+  font-size: 0.95rem;
+}
 
 .content { padding: 24px; max-width: 1000px; width: 100%; margin: 0 auto; }
 
@@ -93,6 +101,7 @@ input[type='text'], input:not([type]), textarea, select {
   border: 1px solid #e5e7eb;
   border-radius: 12px;
   padding: 16px;
+  text-decoration: none;
 }
 .mode-card:hover { border-color: var(--blue); }
 .mode-title { font-weight: 700; font-size: 1.1rem; }
