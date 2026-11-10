@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # Dependencies
 node_modules
 .pnp
@@ -71,3 +72,13 @@ coverage.xml
 .sisyphus/
 .scratch/
 .playwright-cli/
+=======
+.env
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+dist/
+.mistral/
+*.log
+>>>>>>> upstream/vibe/french-teacher-app-ffe2fc
