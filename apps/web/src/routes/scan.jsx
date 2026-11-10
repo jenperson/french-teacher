@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate , createFileRoute} from '@tanstack/react-router';
 import { api, fileToDataUrl } from '../api.js';
 import { setReading } from '../store.js';
 
@@ -59,3 +59,5 @@ export default function Scan() {
     </div>
   );
 }
+
+export const Route = createFileRoute('/scan')({ component: Scan });

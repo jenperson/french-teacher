@@ -1,5 +1,5 @@
 import React from 'react';
-import { Link } from '@tanstack/react-router';
+import { Link , createFileRoute} from '@tanstack/react-router';
 
 const MODES = [
   { to: '/scan', title: 'Scan', desc: 'Scan an image with Mistral OCR and send the text to reading mode.' },
@@ -28,3 +28,5 @@ export default function Index() {
     </div>
   );
 }
+
+export const Route = createFileRoute('/')({ component: Index });

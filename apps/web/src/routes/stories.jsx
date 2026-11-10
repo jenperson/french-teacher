@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from '@tanstack/react-router';
+import { useNavigate , createFileRoute} from '@tanstack/react-router';
 import { api } from '../api.js';
 import { setReading } from '../store.js';
 
@@ -131,3 +131,5 @@ export default function Stories() {
     </div>
   );
 }
+
+export const Route = createFileRoute('/stories')({ component: Stories });

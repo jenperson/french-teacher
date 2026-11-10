@@ -64,6 +64,35 @@ mistral deploy              # builds the PUSHED commit (clean tree) — modules 
 - Deploy = public hosting. From an agent sandbox this is not permitted; run the CLI from a local
   Vibe CLI session on your own machine instead.
 
+### Database: the #1 local-dev blocker
+
+- The `api` pre-start runs `python -m cli pre-start`, which waits up to 90s
+  (`INIT_MIGRATIONS_DB_READY_TIMEOUT_SECONDS`) for 3 consecutive successful DB pings
+  (`DatabaseReadinessTimeoutError` otherwise).
+- If `.env` sets `DATABASE_URL`, `mistral dev` does NOT start local Postgres ("Using the database
+  .env points at…"). Then localhost:5432 must actually answer, or pre-start fails.
+- If Docker is installed and `DATABASE_URL` is unset, the CLI starts its own postgres container.
+- If Docker is NOT installed: run your own Postgres (e.g. `brew install postgresql@16`,
+  `brew services start postgresql@16`, `createdb <db>`), set
+  `DATABASE_URL=postgresql+asyncpg://<you>@localhost:5432/<db>` in `.env`.
+- Driver gotcha: the CLI's vendored toolkit (`packages/py/cli`, `packages/py/db`) expects
+  `postgresql+asyncpg://`; hand-written sync SQLAlchemy code expects `postgresql+psycopg://`.
+  Normalize in your own modules:
+  `DATABASE_URL.replace("postgresql+asyncpg://", "postgresql+psycopg://")` for sync engines.
+
+### Merging an existing repo into a scaffold
+
+- `mistral init` in place requires an EMPTY directory. For an existing repo: scaffold a fresh dir
+  with `mistral init <name> --preset app`, then replace its `apps/` with your code and keep the
+  scaffold's `mistral.json`, `.mistral/`, root `package.json`/`pyproject.toml`/`bunfig.toml`/`nx.json`,
+  `packages/`, `tools/`, lockfiles.
+- To merge histories: in the scaffold repo, `git stash -u` (untracked copied files block the merge
+  otherwise — "move or remove them before you merge"), `git fetch upstream`,
+  `git merge upstream/<branch> --allow-unrelated-histories`, then resolve: **ours** = scaffold for
+  CLI-managed files, **theirs** = your repo for `apps/`, `README.md`, `.agents/`, `.env.example`.
+  Push normally; avoid `--force-with-lease` (stale-info rejections when the remote moved — rebase
+  instead).
+
 ## 5. AI wiring inside an app
 
 - Agents: hosted Agents API (`POST /v1/agents`, `POST /v1/agents/completions`), default model
@@ -79,8 +108,14 @@ mistral deploy              # builds the PUSHED commit (clean tree) — modules 
 ## 6. Pitfalls hit in practice
 
 - `mistral dev` in a non-scaffolded dir → "not an app" / invalid mistral.json errors.
-- Hand-written mistral.json → schema errors (`schemaVersion`, `kind`, `modules` array).
+- Hand-written mistral.json → schema errors (`schemaVersion: 2`, `kind`, `modules` **array**).
+- Hand-copying scaffold internals into an existing repo → missing vendored `packages/py/*`
+  (`No module named cli` at api pre-start). Let the CLI vendor them via `mistral apps install`.
 - Missing root package.json → `bun install` fails during `mistral apps install`.
-- `apps/api` not a package → `python -m api.dev` / `uvicorn api.main:app` fail.
+- `apps/api` not a package named `api` with `main:app` + `dev` module → CLI dev/deploy commands fail.
 - web build without nitro → `.output/server/index.mjs` missing, deploy breaks.
-- Old CLI (v0.8.0) → no `dev`/`apps`/`upgrade`; reinstall latest.
+- Old CLI (v0.8.0) → no `dev`/`apps`; reinstall latest via the installer, fix PATH, new shell.
+- No Docker + `DATABASE_URL` unset → no postgres service, api crashes with connection refused;
+  no Docker + `DATABASE_URL` set → pre-start `DatabaseReadinessTimeoutError` after 90s.
+- Merge aborted by untracked files → `git stash -u` before merging.
+- `git push --force-with-lease` "stale info" → remote moved; `git pull --rebase` first.

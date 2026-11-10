@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Link } from '@tanstack/react-router';
+import { Link , createFileRoute} from '@tanstack/react-router';
 import { api } from '../api.js';
 
 export default function Bank() {
@@ -106,3 +106,5 @@ export default function Bank() {
     </div>
   );
 }
+
+export const Route = createFileRoute('/bank')({ component: Bank });

@@ -10,7 +10,7 @@ const NAV = [
   { to: '/stories', label: 'Stories' },
 ];
 
-export default function Root() {
+function Root() {
   return (
     <div className="app">
       <header className="topbar">
@@ -29,3 +29,5 @@ export default function Root() {
     </div>
   );
 }
+
+export const Route = createRootRoute({ component: Root });

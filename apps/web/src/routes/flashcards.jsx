@@ -1,3 +1,4 @@
+import { createFileRoute } from '@tanstack/react-router';
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../api.js';
 
@@ -148,3 +149,5 @@ export default function Flashcards() {
     </div>
   );
 }
+
+export const Route = createFileRoute('/flashcards')({ component: Flashcards });

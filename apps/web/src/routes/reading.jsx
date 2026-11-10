@@ -1,3 +1,4 @@
+import { createFileRoute } from '@tanstack/react-router';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api, blobToBase64 } from '../api.js';
 import { useReading, setReading } from '../store.js';
@@ -242,3 +243,5 @@ export default function Reading() {
     </div>
   );
 }
+
+export const Route = createFileRoute('/reading')({ component: Reading });
