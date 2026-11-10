@@ -16,7 +16,7 @@ import mistralai.workflows as workflows
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from story_agent import AgentError, StoryAgentRunner
+from ..story_agent import AgentError, StoryAgentRunner
 
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
