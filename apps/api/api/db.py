@@ -9,8 +9,10 @@ DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@localhost:5432/french_teacher",
 )
+# The app CLI toolkit speaks asyncpg; this module uses the sync psycopg driver.
+SYNC_DATABASE_URL = DATABASE_URL.replace("postgresql+asyncpg://", "postgresql+psycopg://")
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+engine = create_engine(SYNC_DATABASE_URL, pool_pre_ping=True)
 
 
 class Base(DeclarativeBase):

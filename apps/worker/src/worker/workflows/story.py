@@ -21,7 +21,7 @@ from ..story_agent import AgentError, StoryAgentRunner
 DATABASE_URL = os.environ.get(
     "DATABASE_URL",
     "postgresql+psycopg://postgres:postgres@localhost:5432/french_teacher",
-)
+).replace("postgresql+asyncpg://", "postgresql+psycopg://")
 
 
 @workflows.activity(start_to_close_timeout=timedelta(minutes=10), retry_policy_max_attempts=3)
