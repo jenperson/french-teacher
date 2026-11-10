@@ -9,10 +9,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-sys.path.insert(0, os.path.dirname(__file__))
 
-import db as db_module
-import main as api_main
+
+from api import db as db_module
+from api import main as api_main
 
 
 @pytest.fixture()

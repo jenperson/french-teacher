@@ -1,4 +1,4 @@
-from align import align_transcript, bank_coverage_percent, normalize_word, tokenize_words
+from api.align import align_transcript, bank_coverage_percent, normalize_word, tokenize_words
 
 
 def test_tokenize_normalizes():

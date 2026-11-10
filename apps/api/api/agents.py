@@ -2,7 +2,7 @@ import json
 import os
 import re
 
-from align import bank_coverage_percent, normalize_word
+from .align import bank_coverage_percent, normalize_word
 
 DEFAULT_MODEL = os.environ.get("MISTRAL_MODEL", "mistral-large-4")
 

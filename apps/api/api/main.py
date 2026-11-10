@@ -8,10 +8,10 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from agents import AgentError, AgentRunner
-from align import align_transcript, normalize_word
-from db import Reading, Story, Word, get_session, init_db
-from mistral_client import ApiError, MistralClient
+from .agents import AgentError, AgentRunner
+from .align import align_transcript, normalize_word
+from .db import Reading, Story, Word, get_session, init_db
+from .mistral_client import ApiError, MistralClient
 
 PACES = ["very-slow", "slow", "moderate", "fast", "very-fast"]
 DIRECTIONS = ["en-to-fr", "fr-to-en"]
