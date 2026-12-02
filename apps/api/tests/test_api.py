@@ -41,19 +41,24 @@ def client(monkeypatch):
 
         def speech(self, text, pace, voice_id=None):
             assert pace in api_main.PACES
+            self.last_speech = text
             return {"audio": "QUJD", "mime": "audio/mpeg"}
 
         def transcribe(self, audio_base64, filename="recording.webm", language="fr"):
             return {"text": "Bonjour le monde", "segments": []}
 
         def post(self, path, body):
-            if path == "/workflows/executions":
-                return {"id": "exec-1"}
+            if path == "/chat/completions":
+                assert body["response_format"] == {"type": "json_object"}
+                return {"choices": [{"message": {"content": '{"lemma": "manger", "english": "eats", "partOfSpeech": "verb", "note": "present"}'}}]}
+            if path == "/workflows/french-teacher-story/execute":
+                assert set(body) == {"input", "deployment_name"} and body["deployment_name"] == "french-teacher"
+                return {"execution_id": "exec-1", "workflow_name": "french-teacher-story"}
             raise AssertionError(path)
 
     class FakeRunner:
         def analyze_words(self, words):
-            return {"entries": [{"french": words[0].lower(), "english": "translation", "category": "greetings", "isVerb": False, "conjugations": {}}]}
+            return {"entries": [{"french": w.lower(), "english": "translation", "category": "greetings", "isVerb": False, "conjugations": {}} for w in words]}
 
     monkeypatch.setattr(api_main, "client", FakeMistral())
     monkeypatch.setattr(api_main, "runner", FakeRunner())
@@ -133,3 +138,56 @@ def test_story_starts_workflow(client):
     story = r.json()["story"]
     assert story["status"] == "running"
     assert story["executionId"] == "exec-1"
+
+
+def test_add_words_batch(client):
+    client.post("/api/words", json={"text": "pomme"})
+    r = client.post("/api/words/batch", json={"texts": ["Pomme", "pain", "maison", "pain", "  "]})
+    assert r.status_code == 201
+    body = r.json()
+    assert sorted(w["french"] for w in body["added"]) == ["maison", "pain"]
+    assert [w["french"] for w in body["alreadyExisted"]] == ["pomme"]
+    assert len(client.get("/api/words").json()["words"]) == 3
+    assert client.post("/api/words/batch", json={"texts": []}).status_code == 400
+    assert client.post("/api/words/batch", json={"texts": [f"mot{chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(101)]}).status_code == 400
+
+
+def test_tts_single_word_is_quoted(client):
+    client.post("/api/tts", json={"text": "matin", "pace": "slow"})
+    assert api_main.client.last_speech == "« matin »"
+    client.post("/api/tts", json={"text": "Ce matin", "pace": "slow"})
+    assert api_main.client.last_speech == "Ce matin"
+
+
+def test_extract_json_ignores_thinking_chunks():
+    from api.agents import extract_json
+
+    content = [
+        {"type": "thinking", "thinking": [{"type": "text", "text": "maybe {not json}"}]},
+        {"type": "text", "text": '```json\n{"entries": []}\n```'},
+    ]
+    assert extract_json(content) == {"entries": []}
+    assert extract_json('{"a": 1}') == {"a": 1}
+
+
+def test_story_reports_missing_worker(client, monkeypatch):
+    from api.mistral_client import ApiError
+
+    client.post("/api/words", json={"text": "pomme"})
+
+    def not_registered(path, body):
+        raise ApiError("failed", status=404, body='{"detail":"Workflow not found"}')
+
+    monkeypatch.setattr(api_main.client, "post", not_registered)
+    r = client.post("/api/stories", json={})
+    assert r.status_code == 502
+    assert "worker" in r.json()["detail"]
+    story = client.get("/api/stories").json()["stories"][0]
+    assert story["status"] == "failed" and "worker" in story["error"]
+
+
+def test_translate(client):
+    r = client.post("/api/translate", json={"word": "mange", "sentence": "Elle mange une pomme."})
+    assert r.status_code == 200
+    assert r.json() == {"word": "mange", "lemma": "manger", "english": "eats", "partOfSpeech": "verb", "note": "present"}
+    assert client.post("/api/translate", json={"word": "  "}).status_code == 400

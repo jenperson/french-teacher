@@ -73,8 +73,18 @@ class AgentError(Exception):
     pass
 
 
-def extract_json(text: str) -> dict:
-    cleaned = (text or "").strip()
+def content_text(content) -> str:
+    """Message content is either a string or a list of chunks (e.g. a "thinking" chunk followed by
+    "text" chunks, as returned by reasoning models). Only the "text" chunks are the answer."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    return "".join(c.get("text", "") for c in content if isinstance(c, dict) and c.get("type") == "text")
+
+
+def extract_json(text) -> dict:
+    cleaned = content_text(text).strip()
     cleaned = re.sub(r"^```(?:json)?", "", cleaned, flags=re.I).strip()
     cleaned = re.sub(r"```$", "", cleaned).strip()
     start = cleaned.find("{")
@@ -99,8 +109,10 @@ class AgentRunner:
         if spec["name"] in self._agent_ids:
             return self._agent_ids[spec["name"]]
         try:
-            listing = self.client.get("/agents")
-            for a in listing.get("data", []):
+            listing = self.client.get("/agents?page_size=100")
+            # GET /v1/agents returns a plain list (older responses wrapped it as {"data": [...]}).
+            agents = listing if isinstance(listing, list) else listing.get("data", [])
+            for a in agents:
                 if a.get("name") == spec["name"]:
                     self._agent_ids[spec["name"]] = a["id"]
                     return a["id"]
@@ -130,7 +142,7 @@ class AgentRunner:
             msg = choice["message"]
             tool_calls = msg.get("tool_calls") or []
             if tool_calls:
-                messages.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": tool_calls})
+                messages.append({"role": "assistant", "content": content_text(msg.get("content")), "tool_calls": tool_calls})
                 for call in tool_calls:
                     handler = (tool_handlers or {}).get(call["function"]["name"])
                     if handler is None:
@@ -145,7 +157,7 @@ class AgentRunner:
                         }
                     )
                 continue
-            return extract_json(msg.get("content") or "")
+            return extract_json(msg.get("content"))
         raise AgentError("Agent exceeded the maximum number of tool-call rounds")
 
     def analyze_words(self, words: list[str]) -> dict:

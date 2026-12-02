@@ -1,5 +1,8 @@
+import base64
+import json
 import os
 import random
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -8,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from .agents import AgentError, AgentRunner
+from .agents import AgentError, AgentRunner, extract_json
 from .align import align_transcript, normalize_word
 from .db import Reading, Story, Word, get_session, init_db
 from .mistral_client import ApiError, MistralClient
@@ -20,6 +23,9 @@ MIN_CARDS = 5
 MAX_CARDS = 50
 DEFAULT_CARDS = 20
 STORY_WORKFLOW_ID = os.environ.get("STORY_WORKFLOW_ID", "french-teacher-story")
+# Task queue the story worker listens on; must match the worker's DEPLOYMENT_NAME (default in
+# apps/worker/src/worker/entrypoints/worker.py).
+STORY_DEPLOYMENT_NAME = os.environ.get("STORY_DEPLOYMENT_NAME") or os.environ.get("DEPLOYMENT_NAME") or "french-teacher"
 
 app = FastAPI(title="French Teacher API")
 app.add_middleware(
@@ -83,6 +89,15 @@ class WordRequest(BaseModel):
     text: str
 
 
+class WordBatchRequest(BaseModel):
+    texts: list[str]
+
+
+class TranslateRequest(BaseModel):
+    word: str
+    sentence: str | None = None
+
+
 class ProgressRequest(BaseModel):
     direction: str
     correct: bool
@@ -138,7 +153,25 @@ def tts(req: TtsRequest):
     text = require_str(req.text, "text")
     if req.pace not in PACES:
         raise HTTPException(status_code=400, detail=f"pace must be one of: {', '.join(PACES)}")
-    return client.speech(text, req.pace, req.voiceId)
+    if len(text.split()) > 1:
+        return client.speech(text, req.pace, req.voiceId)
+    return speak_single_word(text, req.pace, req.voiceId)
+
+
+def speak_single_word(word: str, pace: str, voice_id: str | None) -> dict:
+    """The TTS model tends to invent extra speech around a lone bare word ("matin" -> a made-up sentence).
+    Framing it in French quotes keeps it to the word; as a safety net, retry when the audio is far
+    longer than one word could take and keep the shortest result."""
+    limit = 9000 + 500 * len(word)  # bytes of mp3; a spoken word is ~4-10 KB, invented sentences 20 KB+
+    best = None
+    for _ in range(3):
+        res = client.speech(f"« {word} »", pace, voice_id)
+        size = len(base64.b64decode(res["audio"]))
+        if best is None or size < best[0]:
+            best = (size, res)
+        if size <= limit:
+            break
+    return best[1]
 
 
 @app.post("/api/transcribe")
@@ -149,6 +182,46 @@ def transcribe(req: TranscribeRequest):
     result = client.transcribe(base64_data, req.filename)
     words = align_transcript(expected, result["text"])
     return {"transcript": result["text"], "segments": result["segments"], "words": words}
+
+
+TRANSLATE_MODEL = os.environ.get("TRANSLATE_MODEL", "mistral-small-latest")
+TRANSLATE_PROMPT = """You are a French-English dictionary for a learner. Given a French word and the sentence it
+appears in, return ONLY a JSON object:
+{"lemma": "<dictionary form, with article for nouns, e.g. 'la pomme', infinitive for verbs>",
+ "english": "<short English meaning of the word as used in this sentence>",
+ "partOfSpeech": "<noun|verb|adjective|adverb|pronoun|preposition|article|conjunction|other>",
+ "note": "<optional, max 12 words: e.g. the verb form ('il mange: present, 3rd person') or gender; empty if nothing useful>"}"""
+
+
+@app.post("/api/translate")
+def translate(req: TranslateRequest):
+    """Fast, in-context meaning of a single word (the word-bank agent is far too slow for a tap)."""
+    word = require_str(req.word, "word")
+    sentence = (req.sentence or "").strip()[:500]
+    res = client.post(
+        "/chat/completions",
+        {
+            "model": TRANSLATE_MODEL,
+            "temperature": 0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": TRANSLATE_PROMPT},
+                {"role": "user", "content": json.dumps({"word": word, "sentence": sentence}, ensure_ascii=False)},
+            ],
+        },
+    )
+    content = ((res.get("choices") or [{}])[0].get("message") or {}).get("content")
+    try:
+        data = extract_json(content)
+    except AgentError as exc:
+        raise HTTPException(status_code=502, detail=f"Translation failed: {exc}") from exc
+    return {
+        "word": word,
+        "lemma": str(data.get("lemma") or word),
+        "english": str(data.get("english") or ""),
+        "partOfSpeech": str(data.get("partOfSpeech") or ""),
+        "note": str(data.get("note") or ""),
+    }
 
 
 @app.get("/api/words")
@@ -172,18 +245,11 @@ def word_to_dict(w: Word) -> dict:
     }
 
 
-@app.post("/api/words", status_code=201)
-def add_word(req: WordRequest, db: Session = Depends(get_db)):
-    text = require_str(req.text, "text")
-    analysis = runner.analyze_words([text])
-    entry = (analysis.get("entries") or [None])[0]
-    if not entry or not entry.get("french"):
-        raise HTTPException(status_code=502, detail="Word bank agent did not return an entry")
+def store_entry(db: Session, entry: dict, existing: dict) -> tuple[Word, bool]:
+    """Insert an analyzed entry unless its French form is already in the bank. Returns (word, already_existed)."""
     key = normalize_word(entry["french"])
-    existing = db.scalars(select(Word)).all()
-    for w in existing:
-        if normalize_word(w.french) == key:
-            return {"word": word_to_dict(w), "alreadyExisted": True}
+    if key in existing:
+        return existing[key], True
     word = Word(
         french=entry["french"],
         english=entry.get("english", ""),
@@ -192,9 +258,69 @@ def add_word(req: WordRequest, db: Session = Depends(get_db)):
         conjugations=entry.get("conjugations", {}) if entry.get("isVerb") else {},
     )
     db.add(word)
+    existing[key] = word
+    return word, False
+
+
+def bank_index(db: Session) -> dict:
+    return {normalize_word(w.french): w for w in db.scalars(select(Word)).all()}
+
+
+@app.post("/api/words", status_code=201)
+def add_word(req: WordRequest, db: Session = Depends(get_db)):
+    text = require_str(req.text, "text")
+    analysis = runner.analyze_words([text])
+    entry = (analysis.get("entries") or [None])[0]
+    if not entry or not entry.get("french"):
+        raise HTTPException(status_code=502, detail="Word bank agent did not return an entry")
+    word, existed = store_entry(db, entry, bank_index(db))
+    if existed:
+        return {"word": word_to_dict(word), "alreadyExisted": True}
     db.commit()
     db.refresh(word)
     return {"word": word_to_dict(word)}
+
+
+BATCH_MAX = 100
+BATCH_CHUNK = 10
+
+
+@app.post("/api/words/batch", status_code=201)
+def add_words(req: WordBatchRequest, db: Session = Depends(get_db)):
+    """Add several words at once: one agent call per chunk of words, chunks analyzed in parallel."""
+    seen: set[str] = set()
+    texts = []
+    for t in req.texts or []:
+        k = normalize_word(t)
+        if k and k not in seen:
+            seen.add(k)
+            texts.append(t.strip())
+    if not texts:
+        raise HTTPException(status_code=400, detail="texts must contain at least one word")
+    if len(texts) > BATCH_MAX:
+        raise HTTPException(status_code=400, detail=f"At most {BATCH_MAX} words can be added at once")
+
+    existing = bank_index(db)
+    # Skip the (slow) agent for words that are already in the bank exactly as written.
+    todo = [t for t in texts if normalize_word(t) not in existing]
+    already = [existing[normalize_word(t)] for t in texts if normalize_word(t) in existing]
+
+    chunks = [todo[i : i + BATCH_CHUNK] for i in range(0, len(todo), BATCH_CHUNK)]
+    entries: list[dict] = []
+    if chunks:
+        with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as pool:
+            for analysis in pool.map(runner.analyze_words, chunks):
+                entries.extend(e for e in analysis.get("entries") or [] if e and e.get("french"))
+
+    added = []
+    for entry in entries:
+        word, existed = store_entry(db, entry, existing)
+        (already if existed else added).append(word)
+    db.commit()
+    for w in added:
+        db.refresh(w)
+    unique_already = list({w.id: w for w in already if w not in added}.values())
+    return {"added": [word_to_dict(w) for w in added], "alreadyExisted": [word_to_dict(w) for w in unique_already]}
 
 
 @app.delete("/api/words/{word_id}", status_code=204)
@@ -331,31 +457,42 @@ def create_story(req: StoryRequest, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(story)
     try:
+        # Workflows API: POST /v1/workflows/{workflow_identifier}/execute. The workflow is registered by
+        # the worker (apps/worker) when it starts, so the worker must be running for this to succeed.
         execution = client.post(
-            "/workflows/executions",
+            f"/workflows/{STORY_WORKFLOW_ID}/execute",
             {
-                "workflow_identifier": STORY_WORKFLOW_ID,
+                "deployment_name": STORY_DEPLOYMENT_NAME,
                 "input": {
                     "storyId": story.id,
                     "name": story.name,
                     "selectedWords": selected_words,
                     "selectedCategories": categories,
-                    "bank": [{"french": w.french, "english": w.english, "category": w.category} for w in words],
+                    "bank": [
+                        {"french": w.french, "english": w.english, "category": w.category, "conjugations": w.conjugations or {}}
+                        for w in words
+                    ],
                 },
             },
         )
-        execution_id = execution.get("id") or execution.get("execution_id")
+        execution_id = execution.get("execution_id") or execution.get("id")
         if not execution_id:
             raise ApiError("Workflow did not return an execution id", body=str(execution)[:300])
         story.execution_id = execution_id
         db.commit()
         db.refresh(story)
     except ApiError as exc:
+        message = str(exc)
+        if exc.status == 404 and "workflow not found" in (exc.body or "").lower():
+            message = (
+                f'The story workflow "{STORY_WORKFLOW_ID}" isn\'t registered with Mistral yet. It is registered when '
+                "the story worker starts, so start it: uv run --all-packages python -m worker.entrypoints.worker"
+            )
         story.status = "failed"
-        story.error = str(exc)
+        story.error = message
         story.finished_at = datetime.now(timezone.utc)
         db.commit()
-        raise HTTPException(status_code=502, detail=str(exc))
+        raise HTTPException(status_code=502, detail=message)
     return {"story": story_to_dict(story)}
 
 
