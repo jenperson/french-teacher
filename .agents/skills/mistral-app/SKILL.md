@@ -98,7 +98,9 @@ mistral deploy              # builds the PUSHED commit (clean tree) — modules 
 - Agents: hosted Agents API (`POST /v1/agents`, `POST /v1/agents/completions`), default model
   `mistral-large-4` (ML4); execute tool calls server-side in a loop.
 - Workflows: `mistralai-workflows` SDK, `@workflows.workflow.define` classes, side effects in
-  `@workflows.activity` functions; start executions with `POST /v1/workflows/executions`.
+  `@workflows.activity` functions; start executions with `POST /v1/workflows/{workflow_name}/execute` and body `{"input": {...}}`
+  (response has `execution_id`). `/v1/workflows/executions` is NOT a create endpoint (405). The workflow
+  only exists once its worker has started and registered it (`GET /v1/workflows/{name}` → 404 until then).
 - OCR: `POST /v1/ocr`, `mistral-ocr-latest`, image as `data:image/...;base64,...`.
 - TTS: `POST /v1/audio/speech`, `voxtral-mini-tts-3-0`, French voice `voice_592`, pace via
   `[pace=slow]` inline tags; response `audio_data` is base64.
