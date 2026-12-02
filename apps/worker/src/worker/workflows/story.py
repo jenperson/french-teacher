@@ -128,9 +128,13 @@ class FrenchTeacherStoryWorkflow:
             "selectedCategories": selectedCategories or [],
         }
         try:
-            result = await workflows.workflow.execute_activity(generate_story_activity, payload)
-            saved = await workflows.workflow.execute_activity(save_story_activity, storyId, name, result)
+            result = await generate_story_activity(payload)
+            saved = await save_story_activity(storyId, name, result)
             return {"status": "completed", **saved}
         except Exception as exc:
-            await workflows.workflow.execute_activity(fail_story_activity, storyId, str(exc))
+            # Activity failures arrive wrapped ("Activity task failed"); record the underlying reason.
+            root = exc
+            while getattr(root, "cause", None) is not None:
+                root = root.cause
+            await fail_story_activity(storyId, str(root) or str(exc))
             raise

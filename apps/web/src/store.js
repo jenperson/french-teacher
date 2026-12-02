@@ -19,5 +19,6 @@ export function useReading() {
       return () => listeners.delete(cb);
     },
     getReading,
+    getReading,
   );
 }
