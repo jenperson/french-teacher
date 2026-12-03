@@ -14,6 +14,9 @@
   --accent-soft: #fdecea;
   --ok: #1d7f53;
   --ok-soft: #e3f4ea;
+  --bank: #6a4bc4;
+  --bank-soft: #efeafd;
+  --bank-line: #c6b6f2;
   --warn: #9a6b00;
   --warn-soft: #fff4d6;
   --radius: 12px;
@@ -406,9 +409,14 @@ input[type='range'] { width: 100%; accent-color: var(--primary); }
 .word:hover { background: var(--primary-soft); }
 .word.pressing { background: #dfe5fb; box-shadow: inset 0 -3px 0 var(--primary); }
 .word.playing { background: #dfe5fb; }
-.w-correct { background: var(--ok-soft); }
-.w-needs { background: #fbdcd8; text-decoration: underline wavy var(--accent); text-underline-offset: 5px; }
-.w-missed { background: #ebe9e4; color: var(--muted); text-decoration: underline dotted; text-underline-offset: 5px; }
+/* Pronunciation results: only shown in the "Pronunciation" highlight view (and in the legend samples). */
+.highlight-pron .w-correct, .sample.w-correct { background: var(--ok-soft); }
+.highlight-pron .w-needs, .sample.w-needs { background: #fbdcd8; text-decoration: underline wavy var(--accent); text-underline-offset: 5px; }
+.highlight-pron .w-skipped, .sample.w-skipped { background: #fdf0ee; outline: 1.5px dashed var(--accent); outline-offset: -1px; }
+.highlight-pron .w-notread, .sample.w-notread { color: #a7a9b2; }
+.sample { font-family: var(--font-read); border-radius: 4px; padding: 0 4px; color: var(--text); }
+.ok-text, .bank-stat strong.ok-text { color: var(--ok); }
+.bad-text, .bank-stat strong.bad-text { color: var(--accent); }
 .reader-foot {
   display: flex;
   gap: 18px;
@@ -539,13 +547,15 @@ details.conj summary { cursor: pointer; color: var(--primary); font-weight: 600;
 
 /* Word-bank selection in the reader */
 .select-bar { background: var(--primary-soft); }
-.highlight-known .word.in-bank { background: var(--ok-soft); box-shadow: inset 0 -2px 0 #9fd4b6; }
-.highlight-known .word.in-bank:hover { background: #cfebdb; }
+/* Word-bank highlight is violet so it can never be confused with green "said correctly". */
+.highlight-known .word.in-bank { background: var(--bank-soft); box-shadow: inset 0 -2px 0 var(--bank-line); }
+.highlight-known .word.in-bank:hover { background: #e3dbfb; }
 .word.selected { background: var(--primary); color: #fff; }
 .word.selected:hover { background: var(--primary-hover); }
-.in-bank-sample { background: var(--ok-soft); box-shadow: inset 0 -2px 0 #9fd4b6; border-radius: 4px; padding: 0 4px; color: var(--text); }
+.in-bank-sample { background: var(--bank-soft); box-shadow: inset 0 -2px 0 var(--bank-line); border-radius: 4px; padding: 0 4px; color: var(--text); }
 .bank-bar { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; padding: 8px 16px; border-bottom: 1px solid var(--border); font-size: 0.88rem; color: var(--muted); }
-.bank-stat strong { color: var(--ok); font-size: 0.95rem; }
+.bank-stat strong { color: var(--bank); font-size: 0.95rem; }
+.badge.in-bank { background: var(--bank-soft); color: var(--bank); }
 .toggle { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; user-select: none; }
 .toggle input { accent-color: var(--ok); width: 15px; height: 15px; }
 

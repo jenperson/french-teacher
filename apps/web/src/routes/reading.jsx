@@ -73,7 +73,7 @@ export default function Reading() {
   const [pace, setPace] = useState('slow');
   const [busy, setBusy] = useState(null); // null | 'audio' | 'check'
   const [error, setError] = useState(null);
-  const [status, setStatus] = useState(null);
+  const [status, setStatus] = useState(null); // pronunciation results: [{ start, end, status }] sorted by start
   const [recording, setRecording] = useState(false);
   const [saveName, setSaveName] = useState(reading.name ?? '');
   const [readings, setReadings] = useState([]);
@@ -105,7 +105,8 @@ export default function Reading() {
   useEffect(() => { refreshBank(); }, [pending.version]);
   const known = useMemo(() => knownKeys(bankWords), [bankWords]);
   const addingKeys = useMemo(() => new Set(pending.jobs.flatMap((j) => j.words.map(wordKey))), [pending.jobs]);
-  const [showKnown, setShowKnown] = useState(true);
+  const [view, setView] = useState('bank'); // what the text highlights: 'off' | 'bank' | 'pron'
+  const discardRef = useRef(false); // set when a recording is cancelled or restarted
   const [card, setCard] = useState(null); // word card: { tokIndex, word, key, sentence, left, top }
   const [meanings, setMeanings] = useState({}); // `${key}|${sentence}` -> translation | 'loading' | { error }
   const bodyRef = useRef(null);
@@ -145,13 +146,11 @@ export default function Reading() {
 
   const score = useMemo(() => {
     if (!status) return null;
-    const vals = Object.values(status);
-    return {
-      correct: vals.filter((v) => v === 'correct').length,
-      needs: vals.filter((v) => v === 'needs-practice').length,
-      missed: vals.filter((v) => v === 'missed').length,
-    };
+    const count = (st) => status.filter((r) => r.status === st).length;
+    return { correct: count('correct'), needs: count('needs-practice'), skipped: count('skipped'), notRead: count('not-read') };
   }, [status]);
+  // Pronunciation view only makes sense while there are results.
+  const shownView = view === 'pron' && !status ? 'bank' : view;
 
   async function play(snippet) {
     if (!snippet?.trim()) return;
@@ -269,21 +268,18 @@ export default function Reading() {
   }, [card]);
   useEffect(() => setCard(null), [text, editing, selecting, recording]);
 
-  async function toggleRecording() {
+  async function startRecording() {
     setError(null);
-    if (recording) {
-      recorderRef.current?.stop();
-      setRecording(false);
-      return;
-    }
     try {
       stopAudio();
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
+      discardRef.current = false;
       recorder.ondataavailable = (e) => e.data.size && chunksRef.current.push(e.data);
       recorder.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
+        if (discardRef.current) return; // cancelled or restarted: don't check this take
         const blob = new Blob(chunksRef.current, { type: recorder.mimeType || 'audio/webm' });
         const base64 = await blobToBase64(blob);
         setBusy('check');
@@ -292,9 +288,16 @@ export default function Reading() {
             method: 'POST',
             body: { audio: `data:${blob.type};base64,${base64}`, filename: 'recording.webm', expectedText: text },
           });
-          const map = {};
-          for (const w of res.words) map[w.index] = w.status;
-          setStatus(map);
+          const results = res.words
+            .filter((w) => Number.isInteger(w.start))
+            .map((w) => ({ start: w.start, end: w.end, status: w.status }))
+            .sort((a, b) => a.start - b.start);
+          if (!results.some((r) => r.status !== 'not-read')) {
+            setError("We couldn't hear any of the text. Check your microphone and try again.");
+            return;
+          }
+          setStatus(results);
+          setView('pron');
         } catch (err) {
           setError(err.message);
         } finally {
@@ -309,6 +312,27 @@ export default function Reading() {
     } catch (err) {
       setError(`Microphone unavailable: ${err.message}`);
     }
+  }
+
+  function stopAndCheck() {
+    recorderRef.current?.stop();
+    setRecording(false);
+  }
+
+  function cancelRecording() {
+    discardRef.current = true;
+    recorderRef.current?.stop();
+    setRecording(false);
+  }
+
+  async function startOver() {
+    cancelRecording();
+    await startRecording();
+  }
+
+  function clearResults() {
+    setStatus(null);
+    setView('bank');
   }
 
   async function saveReading() {
@@ -352,6 +376,8 @@ export default function Reading() {
   }
 
   let wordIndex = -1;
+  let charPos = 0;
+  let resultPos = 0;
 
   return (
     <div>
@@ -409,35 +435,64 @@ export default function Reading() {
             <span className="label">Speed</span>
             <Segmented label="Speed" options={PACES} value={pace} onChange={setPace} />
             <span className="spacer" />
-            <button
-              className={`btn btn-record ${recording ? 'live' : ''}`}
-              onClick={toggleRecording}
-              disabled={busy === 'check'}
-            >
-              <span className="rec-dot" />
-              {recording ? 'Stop & check' : 'Read it aloud'}
-            </button>
-            <button className="btn btn-secondary" onClick={() => { setSelecting(true); setStatus(null); }} disabled={recording}>+ Save words</button>
+            {recording ? (
+              <>
+                <button className="btn btn-record live" onClick={stopAndCheck}><span className="rec-dot" /> Stop &amp; check</button>
+                <button className="btn btn-secondary" onClick={startOver} title="Throw away this take and start again from the top">↺ Start over</button>
+                <button className="btn btn-ghost" onClick={cancelRecording}>Cancel</button>
+              </>
+            ) : busy === 'check' ? (
+              <button className="btn btn-record" disabled><Spinner /> Checking…</button>
+            ) : (
+              <>
+                <button className="btn btn-record" onClick={startRecording}>
+                  <span className="rec-dot" /> {status ? 'Read it aloud again' : 'Read it aloud'}
+                </button>
+                <button className="btn btn-secondary" onClick={() => setSelecting(true)}>+ Save words</button>
+              </>
+            )}
           </div>
         )}
 
-        {hasText && !editing && !selecting && vocab.size > 0 && (
+        {hasText && !editing && !selecting && !recording && (
           <div className="bank-bar">
-            <span className="bank-stat">
-              📚 <strong>{knownCount}</strong> of {vocab.size} word{vocab.size === 1 ? '' : 's'} in this text {knownCount === 1 ? 'is' : 'are'} in your word bank
-            </span>
-            <label className="toggle">
-              <input type="checkbox" checked={showKnown} onChange={(e) => setShowKnown(e.target.checked)} />
-              Highlight them
-            </label>
-            <span className="spacer" />
-            {newWords.length > 0 ? (
-              <button className="btn btn-secondary btn-sm" onClick={addAllNew} disabled={recording}>
-                + Add all {newWords.length} new word{newWords.length === 1 ? '' : 's'}
-              </button>
-            ) : (
-              <span className="muted small">{adding ? 'Adding the rest…' : '✓ All words saved'}</span>
-            )}
+            <span className="label">Highlight</span>
+            <Segmented
+              label="Highlight"
+              value={shownView}
+              onChange={setView}
+              options={[
+                { value: 'off', label: 'Off' },
+                { value: 'bank', label: 'Word bank' },
+                ...(status ? [{ value: 'pron', label: 'Pronunciation' }] : []),
+              ]}
+            />
+            {shownView === 'pron' && score ? (
+              <>
+                <span className="bank-stat">
+                  🎤 <strong className="ok-text">{score.correct}</strong> correct ·{' '}
+                  <strong className="bad-text">{score.needs + score.skipped}</strong> to practice
+                  {score.notRead > 0 && <> · {score.notRead} not read yet</>}
+                </span>
+                <span className="spacer" />
+                <button className="btn btn-secondary btn-sm" onClick={startRecording}>↺ Try again</button>
+                <button className="btn btn-ghost btn-sm" onClick={clearResults}>Clear results</button>
+              </>
+            ) : vocab.size > 0 ? (
+              <>
+                <span className="bank-stat">
+                  📚 <strong>{knownCount}</strong> of {vocab.size} word{vocab.size === 1 ? '' : 's'} in your word bank
+                </span>
+                <span className="spacer" />
+                {newWords.length > 0 ? (
+                  <button className="btn btn-secondary btn-sm" onClick={addAllNew}>
+                    + Add all {newWords.length} new word{newWords.length === 1 ? '' : 's'}
+                  </button>
+                ) : (
+                  <span className="muted small">{adding ? 'Adding the rest…' : '✓ All words saved'}</span>
+                )}
+              </>
+            ) : null}
           </div>
         )}
 
@@ -475,13 +530,24 @@ export default function Reading() {
               Paste some French text, scan a page, or open one of your saved readings.
             </Empty>
           ) : (
-            <div className={`reading-text ${(showKnown || selecting) && !status ? 'highlight-known' : ''}`}>
+            <div className={`reading-text ${shownView === 'bank' || selecting ? 'highlight-known' : ''} ${shownView === 'pron' ? 'highlight-pron' : ''}`}>
               {tokens.map((tok, i) => {
+                const tokStart = charPos;
+                charPos += tok.length;
                 if (/^\s+$/.test(tok)) return <span key={i}>{tok}</span>;
                 wordIndex += 1;
                 const idx = wordIndex;
-                const st = status?.[idx];
-                const cls = st === 'correct' ? 'w-correct' : st === 'needs-practice' ? 'w-needs' : st === 'missed' ? 'w-missed' : '';
+                // Pronunciation results are matched by character position, so punctuation tokens
+                // ("!", "—", "«") and numbers can't shift them onto the wrong word.
+                const sts = [];
+                while (status && resultPos < status.length && status[resultPos].start < charPos) {
+                  if (status[resultPos].start >= tokStart) sts.push(status[resultPos].status);
+                  resultPos += 1;
+                }
+                const cls = sts.includes('needs-practice') ? 'w-needs'
+                  : sts.includes('skipped') ? 'w-skipped'
+                  : sts.includes('correct') ? 'w-correct'
+                  : sts.includes('not-read') ? 'w-notread' : '';
                 const word = cleanWord(tok);
                 const k = wordKey(word);
                 const inBank = known.has(k);
@@ -525,28 +591,28 @@ export default function Reading() {
             {adding > 0 ? null : selecting ? (
               <>
                 <span className="tip"><span className="swatch" style={{ background: 'var(--primary)' }} /> selected</span>
-                <span className="tip"><span className="in-bank-sample">green</span> already in your word bank</span>
+                <span className="tip"><span className="in-bank-sample">violet</span> already in your word bank</span>
               </>
             ) : recording ? (
-              <span className="status-line" style={{ color: 'var(--accent)' }}>● Recording — read the text aloud, then press “Stop &amp; check”.</span>
+              <span className="status-line" style={{ color: 'var(--accent)' }}>
+                ● Recording — read from the top. Stumbled? Press “Start over”. Done? Press “Stop &amp; check”.
+              </span>
             ) : busy === 'check' ? (
               <span className="status-line"><Spinner /> Checking your pronunciation…</span>
-            ) : score ? (
+            ) : shownView === 'pron' ? (
               <>
-                <span className="score">
-                  <span className="legend"><span className="swatch" style={{ background: 'var(--ok-soft)' }} /> {score.correct} good</span>
-                  <span className="legend"><span className="swatch" style={{ background: '#fbdcd8' }} /> {score.needs} need practice</span>
-                  <span className="legend"><span className="swatch" style={{ background: '#ebe9e4' }} /> {score.missed} missed</span>
-                </span>
+                <span className="legend"><span className="sample w-correct">mot</span> said correctly</span>
+                <span className="legend"><span className="sample w-needs">mot</span> said differently</span>
+                <span className="legend"><span className="sample w-skipped">mot</span> skipped</span>
+                <span className="legend"><span className="sample w-notread">mot</span> not read yet</span>
                 <span className="spacer" />
-                <span>Tap a highlighted word to hear it correctly.</span>
-                <button className="btn btn-ghost btn-sm" onClick={() => setStatus(null)}>Clear</button>
+                <span>Tap a red word to hear it said correctly.</span>
               </>
             ) : (
               <>
                 <span className="tip"><kbd>Tap</kbd> a word to hear it and see its meaning</span>
                 <span className="tip"><kbd>Hold</kbd> a word to save it</span>
-                {showKnown && knownCount > 0 && <span className="tip"><span className="in-bank-sample">green</span> = in your word bank</span>}
+                {shownView === 'bank' && knownCount > 0 && <span className="tip"><span className="in-bank-sample">violet</span> = in your word bank</span>}
               </>
             )}
           </div>
@@ -598,7 +664,7 @@ const WordCard = React.forwardRef(function WordCard({ card, entry, meaning, addi
       {body}
       <div className="wc-actions">
         {entry ? (
-          <span className="badge mastered">✓ In your word bank</span>
+          <span className="badge in-bank">✓ In your word bank</span>
         ) : adding ? (
           <span className="badge running"><Spinner /> Adding to word bank…</span>
         ) : (
