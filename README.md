@@ -20,6 +20,118 @@ Mistral CLI when it scaffolds an app (`mistral init --preset app`), and the CLI 
 directory as an app when it can resolve modules from a CLI-generated `mistral.json`.
 To make the CLI recognize this repo as an app, scaffold with the CLI and drop `apps/` in (below).
 
+## Architecture
+
+### How the pieces fit together
+
+The browser only ever talks to the local gateway, which sends page requests to the web app and
+`/api/*` requests to the API. The API does almost all the AI work by calling Mistral directly. Story
+generation is the exception: it runs in the background through Mistral Workflows on a separate worker
+process, which `mistral dev` does not start (run it with
+`uv run --all-packages python -m worker.entrypoints.worker`).
+Blue boxes are this repo's modules; orange boxes are Mistral platform services.
+
+```mermaid
+flowchart LR
+    user(["Learner's browser"])
+    gw["Gateway<br/>routes by path"]
+    web["web<br/>TanStack Start + React<br/>apps/web"]
+    api["api<br/>FastAPI<br/>apps/api"]
+    db[("Postgres<br/>words, readings, stories")]
+    worker["worker<br/>story workflow worker<br/>apps/worker<br/><i>started separately</i>"]
+    models["Mistral model APIs<br/>OCR, speech, transcription,<br/>word meanings"]
+    agents["Mistral Agents<br/>word-bank agent<br/>story agent"]
+    wf["Mistral Workflows<br/>french-teacher-story"]
+
+    user --> gw
+    gw -->|"pages"| web
+    gw -->|"/api/*"| api
+    api --> models
+    api -->|"add words"| agents
+    api -->|"start a story"| wf
+    api --> db
+    wf <-->|"story jobs"| worker
+    worker -->|"write the story"| agents
+    worker -->|"save story + reading"| db
+
+    classDef app fill:#edf0fc,stroke:#2643b5,color:#1d2130
+    classDef mistral fill:#fff1e6,stroke:#fa520f,color:#1d2130
+    class gw,web,api,db,worker app
+    class models,agents,wf mistral
+```
+
+### Story generation, step by step
+
+Writing a story takes about a minute, so the API answers immediately and the work happens in the
+background. The Stories page polls until the story is ready.
+
+```mermaid
+sequenceDiagram
+    actor learner as Learner
+    participant web as Web (Stories page)
+    participant api as API
+    participant db as Postgres
+    participant wf as Mistral Workflows
+    participant worker as Worker
+    participant agent as Story agent
+
+    learner->>web: Write a story
+    web->>api: POST /api/stories
+    api->>db: Save story, status "running"
+    api->>wf: Start french-teacher-story
+    api-->>web: Story is running
+    wf->>worker: Run the workflow
+    worker->>agent: Write a story from the word bank
+    loop Until half the content words are bank words (at most 8 rounds)
+        agent->>worker: verify_bank_coverage(draft)
+        worker-->>agent: Coverage percent and unused bank words
+    end
+    agent-->>worker: Final title and story
+    worker->>db: Save story, create a reading, status "completed"
+    loop Every 3 seconds while running
+        web->>api: GET /api/stories
+    end
+    api-->>web: Completed, ready to read and listen
+```
+
+### Data model
+
+Three tables. Stories point at words and readings by ID (no database foreign keys): `word_ids`
+holds the words the learner picked, and `reading_id` is the reading the finished story was saved as.
+
+```mermaid
+erDiagram
+    WORDS {
+        string id PK
+        string french "unique"
+        string english
+        string category
+        bool is_verb
+        json conjugations "tense to forms"
+        int en_to_fr "correct answers"
+        int fr_to_en "correct answers"
+        bool completed "20 each way"
+    }
+    READINGS {
+        string id PK
+        string name
+        text text
+    }
+    STORIES {
+        string id PK
+        string name
+        string status "running, completed, failed"
+        json word_ids "selected words"
+        json categories "selected categories"
+        text text
+        int bank_coverage_percent
+        string reading_id "saved as reading"
+        string execution_id "workflow execution"
+    }
+    STORIES }o--o{ WORDS : "built from"
+    STORIES |o--o| READINGS : "saved as"
+```
+
 ## AI components (all on Mistral platform)
 
 | Feature | Mistral capability | Model |
