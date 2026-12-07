@@ -191,3 +191,51 @@ def test_translate(client):
     assert r.status_code == 200
     assert r.json() == {"word": "mange", "lemma": "manger", "english": "eats", "partOfSpeech": "verb", "note": "present"}
     assert client.post("/api/translate", json={"word": "  "}).status_code == 400
+
+
+def test_story_options_are_validated_and_passed_to_the_workflow(client, monkeypatch):
+    client.post("/api/words", json={"text": "pomme"})
+    sent = {}
+
+    def capture(path, body):
+        sent.update(body)
+        return {"execution_id": "exec-2"}
+
+    monkeypatch.setattr(api_main.client, "post", capture)
+    r = client.post("/api/stories", json={"name": "Au marché", "bankShare": 25, "length": "short"})
+    assert r.status_code == 202
+    assert sent["input"]["theme"] == "Au marché"
+    assert sent["input"]["targetPercent"] == 25 and sent["input"]["length"] == "short"
+    client.post("/api/stories", json={})
+    assert sent["input"]["theme"] is None and sent["input"]["targetPercent"] == 50 and sent["input"]["length"] == "medium"
+    assert client.post("/api/stories", json={"length": "epic"}).status_code == 400
+    assert client.post("/api/stories", json={"bankShare": 100}).status_code == 400
+
+
+def _completed_story_with_reading(client):
+    from api.db import Reading, Story
+
+    session = api_main.get_session()
+    reading = Reading(name="Le bon Podcast avec Fred", text="Bonjour")
+    session.add(reading)
+    session.flush()
+    story = Story(name="Le bon Podcast avec Fred", status="completed", reading_id=reading.id, text="Bonjour")
+    session.add(story)
+    session.commit()
+    ids = story.id, reading.id
+    session.close()
+    return ids
+
+
+def test_deleting_a_reading_removes_its_story(client):
+    story_id, reading_id = _completed_story_with_reading(client)
+    assert client.delete(f"/api/readings/{reading_id}").status_code == 204
+    assert client.get(f"/api/stories/{story_id}").status_code == 404
+    assert client.get("/api/stories").json()["stories"] == []
+
+
+def test_deleting_a_story_removes_its_reading(client):
+    story_id, reading_id = _completed_story_with_reading(client)
+    assert client.delete(f"/api/stories/{story_id}").status_code == 204
+    assert client.get(f"/api/readings/{reading_id}").status_code == 404
+    assert client.delete(f"/api/stories/{story_id}").status_code == 404

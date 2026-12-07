@@ -606,3 +606,5 @@ details.conj summary { cursor: pointer; color: var(--primary); font-weight: 600;
 .wc-meaning { font-size: 1.05rem; font-weight: 600; color: var(--primary); }
 .wc-note { color: var(--muted); font-size: 0.85rem; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .wc-actions { margin-top: 6px; }
+.story-options { display: flex; gap: 28px; flex-wrap: wrap; }
+.story-options .segmented { align-self: flex-start; }

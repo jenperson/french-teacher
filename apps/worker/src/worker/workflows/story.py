@@ -31,6 +31,9 @@ async def generate_story_activity(payload: dict) -> dict:
         bank=payload["bank"],
         selected_words=payload.get("selectedWords", []),
         selected_categories=payload.get("selectedCategories", []),
+        theme=payload.get("theme"),
+        target=int(payload.get("targetPercent") or 50),
+        length=payload.get("length") or "medium",
     )
     if not result.get("story"):
         raise AgentError("Story agent returned an empty story")
@@ -72,7 +75,8 @@ async def save_story_activity(story_id: str, name: str, result: dict) -> dict:
     with Session(engine) as session:
         story = session.get(Story, story_id)
         if story is None:
-            raise AgentError(f"Story {story_id} not found")
+            # Deleted while it was being written: don't leave an orphan reading behind.
+            return {"readingId": None, "bankCoveragePercent": result.get("bankCoveragePercent"), "deleted": True}
         reading = Reading(id=str(uuid.uuid4()), name=name, text=text)
         session.add(reading)
         story.status = "completed"
@@ -121,11 +125,17 @@ class FrenchTeacherStoryWorkflow:
         bank: list,
         selectedWords: list | None = None,
         selectedCategories: list | None = None,
+        theme: str | None = None,
+        targetPercent: int = 50,
+        length: str = "medium",
     ) -> dict:
         payload = {
             "bank": bank,
             "selectedWords": selectedWords or [],
             "selectedCategories": selectedCategories or [],
+            "theme": theme,
+            "targetPercent": targetPercent,
+            "length": length,
         }
         try:
             result = await generate_story_activity(payload)

@@ -66,14 +66,20 @@ def bank_coverage_percent(story: str, bank_words: list) -> int:
 
 STORY_AGENT = {
     "name": "french-teacher-story-agent",
-    "description": "Writes a short French story that uses at least 50% words from the user word bank, verifying coverage with a tool call.",
+    "description": "Writes a short French story built around the learner's word bank, checking how much of it comes from the bank with a tool call.",
     "instructions": """You are the story agent of a French learning app.
-You receive: (1) the full word bank as a JSON list of {french, english, category}, and (2) optionally the words or categories the user selected.
-Write a short engaging French story (150-300 words) suitable for learners.
-Hard requirements:
-- At least 50% of the content words in the story must come from the word bank. You may include other words, but every selected word/category word should appear when provided.
-- Before finishing, you MUST call the verify_bank_coverage tool with the story text and the bank words, and check the returned coverage percentage.
-- If coverage is below 50%, rewrite the story and call the tool again. Repeat until coverage >= 50%.
+Each request gives you: the learner's word bank as a JSON list of {french, english, category}; optionally a
+title or theme, selected words and selected categories; a target length; and a target share of bank words.
+Write an engaging, natural French story suitable for a learner.
+Requirements:
+- If a title or theme is given, the story must be about it, and use that exact title.
+- Include every selected word, and favour words from selected categories.
+- Stay close to the requested length.
+- Aim for the requested share of bank words, within the target range. Coverage counts content words only
+  (articles, pronouns, prepositions are ignored) and any conjugated form of a bank verb counts. Use other
+  French words freely for the rest, so the story reads naturally.
+- Before finishing you MUST call verify_bank_coverage with the story text. If the coverage is outside the
+  target range, revise the story (follow the tool's advice) and call the tool again.
 When done, return ONLY a JSON object (no markdown fences):
 {
   "title": "<French title>",
@@ -108,17 +114,28 @@ class AgentError(Exception):
     pass
 
 
-TARGET_PERCENT = 50
+def _strip_title(story: str, title: str | None) -> str:
+    """The agent sometimes repeats the title as the story's first line; the title is shown separately."""
+    lines = (story or "").strip().splitlines()
+    if title and lines and normalize_word(lines[0].strip(" #*\"«»")) == normalize_word(title):
+        return "\n".join(lines[1:]).strip()
+    return (story or "").strip()
+
+
+def _distance(pct: int, low: int, high: int) -> int:
+    """How far a coverage percentage is from the acceptable range (0 inside it)."""
+    return low - pct if pct < low else pct - high if pct > high else 0
+
+
+DEFAULT_TARGET_PERCENT = 50
 MAX_ROUNDS = 8
+# Story length options offered in the UI -> word ranges.
+LENGTHS = {"short": (40, 80), "medium": (120, 180), "long": (250, 350)}
 
 
-def story_length_hint(bank_size: int) -> str:
-    """A small bank can't cover half of a long story; scale the length to the bank."""
-    if bank_size < 15:
-        return f"The bank is small ({bank_size} words): write a very short story of 40-80 words, reusing bank words often."
-    if bank_size < 40:
-        return "Write a short story of 80-150 words."
-    return "Write a story of 150-300 words."
+def target_range(target: int) -> tuple[int, int]:
+    """Acceptable coverage around the requested share: a little under, or somewhat over."""
+    return max(5, target - 10), min(95, target + 15)
 
 
 def _content_text(content) -> str:
@@ -170,6 +187,13 @@ class StoryAgentRunner:
         for a in agents:
             if a.get("name") == STORY_AGENT["name"]:
                 self._agent_id = a["id"]
+                # Agents keep the instructions they were created with; refresh them when ours change.
+                if a.get("instructions") != STORY_AGENT["instructions"] or a.get("description") != STORY_AGENT["description"]:
+                    self._request(
+                        "PATCH",
+                        f"/agents/{a['id']}",
+                        {"instructions": STORY_AGENT["instructions"], "description": STORY_AGENT["description"], "tools": STORY_AGENT["tools"]},
+                    )
                 return self._agent_id
         created = self._request(
             "POST",
@@ -185,15 +209,26 @@ class StoryAgentRunner:
         self._agent_id = created["id"]
         return self._agent_id
 
-    def generate(self, bank: list[dict], selected_words: list[str], selected_categories: list[str]) -> dict:
+    def generate(
+        self,
+        bank: list[dict],
+        selected_words: list[str],
+        selected_categories: list[str],
+        theme: str | None = None,
+        target: int = DEFAULT_TARGET_PERCENT,
+        length: str = "medium",
+    ) -> dict:
         agent_id = self._ensure_agent()
+        low, high = target_range(target)
+        min_words, max_words = LENGTHS.get(length, LENGTHS["medium"])
         user_message = "\n".join(
             [
+                f"Title / theme: {theme!r}. Write the story about this and use it as the title." if theme else "No title or theme given: choose one yourself.",
                 f"Word bank: {json.dumps(bank)}",
                 f"Selected words to include: {json.dumps(selected_words)}" if selected_words else "No specific words selected.",
                 f"Selected categories to draw from: {json.dumps(selected_categories)}" if selected_categories else "No specific categories selected.",
-                story_length_hint(len(bank)),
-                f"Coverage counts content words only (articles, pronouns, prepositions etc. are ignored), and any conjugated form of a bank verb counts. Target: {TARGET_PERCENT}%.",
+                f"Length: {min_words}-{max_words} words.",
+                f"Share of bank words: about {target}% of the content words (acceptable range {low}-{high}%).",
                 "Write the story, call verify_bank_coverage, revise if needed, then return the final JSON object.",
             ]
         )
@@ -217,12 +252,18 @@ class StoryAgentRunner:
                     # Always check against the server-side bank (incl. conjugations), not the agent's word list.
                     result = coverage_report(draft, forms)
                     used = {_story_key(w) for w in WORD_RE.findall(draft)}
-                    result["target"] = TARGET_PERCENT
+                    pct = result["bankCoveragePercent"]
+                    result["targetRange"] = [low, high]
+                    result["wordCount"] = len(WORD_RE.findall(draft))
                     result["unusedBankWords"] = [e.get("french") for e in bank if e.get("french") and not (bank_forms([e]) & used)][:40]
-                    if result["bankCoveragePercent"] < TARGET_PERCENT:
-                        result["advice"] = "Below target: shorten the story, cut non-bank content words, and reuse bank words (any conjugated form counts)."
-                    if draft and (best is None or result["bankCoveragePercent"] > best["bankCoveragePercent"]):
-                        best = {"story": draft, "bankCoveragePercent": result["bankCoveragePercent"]}
+                    if pct < low:
+                        result["advice"] = "Too few bank words: swap some other content words for bank words (any conjugated form counts)."
+                    elif pct > high:
+                        result["advice"] = "Too many bank words: the story reads repetitive. Add more natural French words that aren't in the bank."
+                    else:
+                        result["advice"] = "Coverage is in range. Return the final JSON."
+                    if draft and (best is None or _distance(pct, low, high) < _distance(best["bankCoveragePercent"], low, high)):
+                        best = {"story": draft, "bankCoveragePercent": pct}
                     messages.append(
                         {"role": "tool", "tool_call_id": call["id"], "name": call["function"]["name"], "content": json.dumps(result)}
                     )
@@ -230,8 +271,13 @@ class StoryAgentRunner:
             final = _extract_json(msg.get("content"))
             # Report the real coverage of the final text rather than the number the agent wrote down.
             final["bankCoveragePercent"] = coverage_report(final.get("story", ""), forms)["bankCoveragePercent"]
+            if best and _distance(final["bankCoveragePercent"], low, high) > _distance(best["bankCoveragePercent"], low, high):
+                final.update(best)  # an earlier draft was closer to what was asked for
+            if theme:
+                final["title"] = theme  # the learner's own title
+            final["story"] = _strip_title(final.get("story", ""), final.get("title"))
             return final
         if best:
-            # Never reached the target within the round limit: keep the best draft instead of failing.
-            return {"title": None, **best}
+            # Never reached the target within the round limit: keep the closest draft instead of failing.
+            return {"title": theme, **best}
         raise AgentError("The story agent did not produce a story")

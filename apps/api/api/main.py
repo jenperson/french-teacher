@@ -121,9 +121,15 @@ class FlashcardsRequest(BaseModel):
 
 
 class StoryRequest(BaseModel):
-    name: str | None = None
+    name: str | None = None  # also the story's title/theme when given
     wordIds: list[str] | None = None
     categories: list[str] | None = None
+    bankShare: int = 50  # target % of the story's content words that come from the word bank
+    length: str = "medium"  # short | medium | long
+
+
+STORY_LENGTHS = ("short", "medium", "long")
+BANK_SHARE_RANGE = (10, 90)
 
 
 def require_str(value: str | None, field: str) -> str:
@@ -398,6 +404,9 @@ def delete_reading(reading_id: str, db: Session = Depends(get_db)):
     reading = db.get(Reading, reading_id)
     if not reading:
         raise HTTPException(status_code=404, detail="Reading not found")
+    # A story's text lives in the reading it was saved as; without it the story is an empty shell.
+    for story in db.scalars(select(Story).where(Story.reading_id == reading_id)).all():
+        db.delete(story)
     db.delete(reading)
     db.commit()
     return None
@@ -441,9 +450,14 @@ def flashcards(req: FlashcardsRequest, db: Session = Depends(get_db)):
 
 @app.post("/api/stories", status_code=202)
 def create_story(req: StoryRequest, db: Session = Depends(get_db)):
+    if req.length not in STORY_LENGTHS:
+        raise HTTPException(status_code=400, detail=f"length must be one of: {', '.join(STORY_LENGTHS)}")
+    if not BANK_SHARE_RANGE[0] <= req.bankShare <= BANK_SHARE_RANGE[1]:
+        raise HTTPException(status_code=400, detail=f"bankShare must be between {BANK_SHARE_RANGE[0]} and {BANK_SHARE_RANGE[1]}")
     words = db.scalars(select(Word)).all()
     if not words:
         raise HTTPException(status_code=422, detail="The word bank is empty. Add words before generating a story.")
+    theme = (req.name or "").strip() or None
     word_ids = [i for i in (req.wordIds or []) if db.get(Word, i)]
     categories = [c for c in (req.categories or []) if isinstance(c, str)]
     by_id = {w.id: w for w in words}
@@ -468,6 +482,9 @@ def create_story(req: StoryRequest, db: Session = Depends(get_db)):
                     "name": story.name,
                     "selectedWords": selected_words,
                     "selectedCategories": categories,
+                    "theme": theme,
+                    "targetPercent": req.bankShare,
+                    "length": req.length,
                     "bank": [
                         {"french": w.french, "english": w.english, "category": w.category, "conjugations": w.conjugations or {}}
                         for w in words
@@ -518,6 +535,20 @@ def story_to_dict(s: Story) -> dict:
 def list_stories(db: Session = Depends(get_db)):
     stories = db.scalars(select(Story).order_by(Story.created_at.desc())).all()
     return {"stories": [story_to_dict(s) for s in stories]}
+
+
+@app.delete("/api/stories/{story_id}", status_code=204)
+def delete_story(story_id: str, db: Session = Depends(get_db)):
+    """Delete a story together with the reading it was saved as. A story still being written can be
+    deleted too: the worker notices it's gone and doesn't save anything."""
+    story = db.get(Story, story_id)
+    if not story:
+        raise HTTPException(status_code=404, detail="Story not found")
+    if story.reading_id and (reading := db.get(Reading, story.reading_id)):
+        db.delete(reading)
+    db.delete(story)
+    db.commit()
+    return None
 
 
 @app.get("/api/stories/{story_id}")
