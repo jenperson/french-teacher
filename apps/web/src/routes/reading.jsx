@@ -351,7 +351,7 @@ export default function Reading() {
 
   async function deleteReading() {
     if (!reading.id) return;
-    if (!window.confirm(`Delete “${reading.name}”? This can't be undone.`)) return;
+    if (!window.confirm(`Delete “${reading.name}”? If it came from a story, the story is removed too. This can't be undone.`)) return;
     try {
       await api(`/api/readings/${reading.id}`, { method: 'DELETE' });
       setReading({ id: null, name: null, text });
