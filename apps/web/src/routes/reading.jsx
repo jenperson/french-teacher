@@ -228,7 +228,7 @@ export default function Reading() {
       longPressed.current = false;
       return;
     }
-    play(word);
+    play(cleanWord(word) || word);
     openCard(word, e.currentTarget, tokIndex);
   }
 
